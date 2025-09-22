@@ -1,0 +1,224 @@
+{
+  "project": {
+    "name": "texau-v3",
+    "description": "Texau V3 Microservices Infrastructure"
+  },
+  "config": {
+    "aws_region": "us-east-1",
+    "environment": "dev",
+    "domains": {
+      "dev": {
+        "name": "dev.yourdomain.com",
+        "create_hosted_zone": false,
+        "enable_subdomain_routing": false
+      },
+      "production": {
+        "name": "yourdomain.com",
+        "create_hosted_zone": true,
+        "enable_subdomain_routing": false
+      }
+    },
+    "bastion": {
+      "enabled": false,
+      "key_name": null
+    }
+  },
+  "infrastructure": {
+    "vpc": {
+      "cidr_block": "10.0.0.0/16",
+      "availability_zones": ["us-east-1a", "us-east-1b"],
+      "public_subnet_cidrs": ["10.0.1.0/24", "10.0.2.0/24"],
+      "private_subnet_cidrs": ["10.0.10.0/24", "10.0.20.0/24"]
+    },
+    "database": {
+      "name": "texaudb",
+      "username": "postgres",
+      "instance_class": {
+        "dev": "db.t3.micro",
+        "staging": "db.t3.small",
+        "production": "db.t3.medium"
+      },
+      "allocated_storage": {
+        "dev": 20,
+        "staging": 50,
+        "production": 100
+      }
+    },
+    "redis": {
+      "node_type": {
+        "dev": "cache.t3.micro",
+        "staging": "cache.t3.small",
+        "production": "cache.r7g.large"
+      },
+      "num_cache_clusters": {
+        "dev": 1,
+        "staging": 1,
+        "production": 2
+      }
+    },
+    "rabbitmq": {
+      "username": "admin",
+      "instance_type": {
+        "dev": "mq.t3.micro",
+        "staging": "mq.t3.small",
+        "production": "mq.m5.large"
+      },
+      "deployment_mode": {
+        "dev": "SINGLE_INSTANCE",
+        "staging": "SINGLE_INSTANCE",
+        "production": "ACTIVE_STANDBY_MULTI_AZ"
+      }
+    }
+  },
+  "services": {
+    "backend": {
+      "name": "backend",
+      "description": "Main API service built with NestJS",
+      "technology": "nestjs",
+      "port": 8080,
+      "cpu": {
+        "dev": 256,
+        "staging": 512,
+        "production": 1024
+      },
+      "memory": {
+        "dev": 512,
+        "staging": 1024,
+        "production": 2048
+      },
+      "desired_count": {
+        "dev": 1,
+        "staging": 1,
+        "production": 3
+      },
+      "autoscaling": {
+        "min_capacity": {
+          "dev": 1,
+          "staging": 1,
+          "production": 2
+        },
+        "max_capacity": {
+          "dev": 2,
+          "staging": 3,
+          "production": 10
+        }
+      },
+      "health_check_path": "/api/v1",
+      "routing": {
+        "type": "path",
+        "patterns": ["/*"],
+        "priority": 100,
+        "subdomain": "api"
+      },
+      "image_tag": "latest",
+      "environment_variables": [
+        {
+          "name": "LOG_LEVEL",
+          "value": "info"
+        }
+      ]
+    },
+    "billing": {
+      "name": "billing",
+      "description": "Billing and payments service built with NestJS",
+      "technology": "nestjs",
+      "port": 3001,
+      "cpu": {
+        "dev": 256,
+        "staging": 256,
+        "production": 512
+      },
+      "memory": {
+        "dev": 512,
+        "staging": 512,
+        "production": 1024
+      },
+      "desired_count": {
+        "dev": 1,
+        "staging": 1,
+        "production": 2
+      },
+      "autoscaling": {
+        "min_capacity": {
+          "dev": 1,
+          "staging": 1,
+          "production": 1
+        },
+        "max_capacity": {
+          "dev": 2,
+          "staging": 2,
+          "production": 5
+        }
+      },
+      "health_check_path": "/billing/",
+      "routing": {
+        "type": "path",
+        "patterns": ["/billing/*"],
+        "priority": 200,
+        "subdomain": "billing"
+      },
+      "image_tag": "latest",
+      "environment_variables": [
+        {
+          "name": "SERVICE_TYPE",
+          "value": "billing"
+        },
+        {
+          "name": "STRIPE_API_VERSION",
+          "value": "2023-08-16"
+        }
+      ]
+    },
+    "workflow": {
+      "name": "workflow",
+      "description": "Workflow management service built with Golang",
+      "technology": "golang",
+      "port": 8080,
+      "cpu": {
+        "dev": 256,
+        "staging": 256,
+        "production": 512
+      },
+      "memory": {
+        "dev": 512,
+        "staging": 512,
+        "production": 1024
+      },
+      "desired_count": {
+        "dev": 1,
+        "staging": 1,
+        "production": 2
+      },
+      "autoscaling": {
+        "min_capacity": {
+          "dev": 1,
+          "staging": 1,
+          "production": 1
+        },
+        "max_capacity": {
+          "dev": 2,
+          "staging": 2,
+          "production": 5
+        }
+      },
+      "health_check_path": "/health",
+      "routing": {
+        "type": "path",
+        "patterns": ["/workflow/*"],
+        "priority": 300,
+        "subdomain": "workflow"
+      },
+      "image_tag": "latest",
+      "environment_variables": [
+        {
+          "name": "SERVICE_TYPE",
+          "value": "workflow"
+        },
+        {
+          "name": "WORKER_POOL_SIZE",
+          "value": "10"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,1500 @@
+// =======================
+// Enums
+// =======================
+Enum user_status {
+  active
+  pending_verification
+  suspended
+}
+
+Enum invitation_status {
+  pending
+  accepted
+  expired
+}
+
+// =======================
+// Tables
+// =======================
+
+Table users {
+  id uuid [pk, default: `uuid_generate_v4()`]
+  full_name text
+  avatar_url text
+  email text [not null, unique]
+  email_verified_at timestamptz
+  clerk_user_id text [not null, unique]
+  status user_status [not null, default: 'pending_verification']
+  last_login_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+  deleted_at timestamptz
+
+  Indexes {
+    email [unique, name: "idx_users_email"]
+  }
+}
+
+Table organizations {
+  id uuid [pk, default: `uuid_generate_v4()`]
+    owner_id uuid [ref: > users.id, not null]
+  name text [not null]
+  slug text [not null, unique]
+  settings jsonb [not null, default: `'{}'::jsonb`]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+  deleted_at timestamptz
+
+  Indexes {
+    owner_id [name: "idx_organizations_owner_id"]
+  }
+}
+
+Table workspace_members {
+  workspace_id uuid [ref: > workspaces.id, not null]
+    user_id uuid [ref: > users.id, not null]
+    role text
+  created_at timestamptz [not null, default: `now()`]
+
+  primary key (workspace_id, user_id)
+
+  Indexes {
+    user_id [name: "idx_organization_members_user_id"]
+  }
+}
+
+Table workspaces {
+  id uuid [pk, default: `uuid_generate_v4()`]
+    organization_id uuid [ref: > organizations.id, not null]
+    created_by_user_id uuid [ref: > users.id]
+  name text [not null]
+  description text
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+  deleted_at timestamptz
+
+  Indexes {
+    organization_id [name: "idx_workspaces_organization_id"]
+  }
+}
+
+Table invitations {
+  id uuid [pk, default: `uuid_generate_v4()`]
+    workspace_id uuid [ref: > workspaces.id, not null]
+    invited_by_user_id uuid [ref: > users.id, not null]
+  invitee_email text [not null]
+    role text
+  status invitation_status [not null, default: 'pending']
+  expires_at timestamptz [not null]
+  created_at timestamptz [not null, default: `now()`]
+
+  Indexes {
+    (workspace_id, invitee_email) [unique, name: "idx_unique_pending_invitation", note: "Partial unique index on pending invitations"]
+  }
+}
+
+// =======================
+// Enums
+// =======================
+Enum pricing_type {
+  one_time
+  recurring
+}
+
+Enum pricing_interval {
+  day
+  week
+  month
+  year
+}
+
+Enum subscription_status {
+  active
+  trialing
+  past_due
+  canceled
+  unpaid
+}
+
+Enum invoice_status {
+  draft
+  open
+  paid
+  uncollectible
+  void
+}
+
+// =======================
+// Tables
+// =======================
+Table products {
+  id uuid [pk, default: `uuid_generate_v4()`]
+  active boolean [not null, default: true]
+  name text [not null]
+  description text
+  stripe_product_id text [unique]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+}
+
+Table prices {
+  id uuid [pk, default: `uuid_generate_v4()`]
+  product_id uuid [not null, ref: > products.id]
+  active boolean [not null, default: true]
+  unit_amount numeric(10,2) [not null]
+  currency text [not null, note: '3-letter ISO code']
+  type pricing_type [not null]
+  interval pricing_interval
+  stripe_price_id text [unique]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  Indexes {
+    product_id [name: "idx_prices_product_id"]
+  }
+}
+
+Table features {
+  id uuid [pk, default: `uuid_generate_v4()`]
+  slug text [not null, unique]
+  name text [not null]
+  description text
+  created_at timestamptz [not null, default: `now()`]
+}
+
+Table product_features {
+  product_id uuid [not null, ref: > products.id]
+  feature_id uuid [not null, ref: > features.id]
+  limit bigint [not null, default: 0]
+
+  primary key (product_id, feature_id)
+}
+
+Table usage_records {
+  id uuid [pk, default: `uuid_generate_v4()`]
+  organization_id uuid [not null, ref: > organizations.id]
+  feature_id uuid [not null, ref: > features.id]
+  quantity bigint [not null]
+  timestamp timestamptz [not null, default: `now()`]
+
+  Indexes {
+    (organization_id, feature_id, timestamp) [name: "idx_usage_records_org_feature_ts"]
+  }
+}
+
+Table subscriptions {
+  id uuid [pk, default: `uuid_generate_v4()`]
+  organization_id uuid [not null, unique, ref: > organizations.id, note: 'One active subscription per org']
+  price_id uuid [not null, ref: > prices.id]
+  status subscription_status [not null]
+  stripe_subscription_id text [unique]
+  current_period_start timestamptz [not null]
+  current_period_end timestamptz [not null]
+  trial_start_at timestamptz
+  trial_end_at timestamptz
+  canceled_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+}
+
+Table invoices {
+  id uuid [pk, default: `uuid_generate_v4()`]
+  subscription_id uuid [not null, ref: > subscriptions.id]
+  status invoice_status [not null]
+  amount_due numeric(10,2) [not null]
+  amount_paid numeric(10,2) [default: 0]
+  currency text [not null]
+  period_start timestamptz [not null]
+  period_end timestamptz [not null]
+  stripe_invoice_id text [unique]
+  hosted_invoice_url text
+  created_at timestamptz [not null, default: `now()`]
+
+  Indexes {
+    subscription_id [name: "idx_invoices_subscription_id"]
+  }
+}
+
+// =======================
+// Enums
+// =======================
+Enum column_data_type {
+  text
+  number
+  date
+  email
+  url
+  checkbox
+  select
+  person
+}
+
+Enum workflow_run_status {
+  pending
+  running
+  succeeded
+  failed
+  canceled
+}
+
+Enum FieldType {
+  string
+  number
+  boolean
+  array
+  object
+  date
+}
+
+Enum FormatRule {
+  date
+  email
+  phone
+  url
+}
+
+Enum HttpMethod {
+  GET
+  POST
+  PUT
+  DELETE
+  PATCH
+}
+
+Enum EndpointCategory {
+  search
+  enrichment
+  validation
+}
+
+
+Enum ProviderCategory {
+  contact_enrichment
+  company_data
+  verification
+}
+
+Enum AuthType {
+  oauth2
+  api_key
+  bearer
+  basic_auth
+}
+
+Enum ExecutionStatus {
+  pending
+  running
+  completed
+  failed
+  cancelled
+  timeout
+}
+
+Enum ExecutionTrigger {
+  manual
+  api
+  webhook
+  schedule
+}
+
+Enum FallbackStrategy {
+  next_provider
+  fail
+  retry
+  skip
+}
+
+Enum StepType {
+  validation
+  service_call
+  custom_logic
+}
+
+Enum StepStatus {
+  pending
+  running
+  completed
+  failed
+  skipped
+}
+
+Enum ErrorType {
+  network
+  auth
+  validation
+  timeout
+  rate_limit
+}
+// =======================
+// Tables
+// =======================
+
+// Pillar 1: CONNECTIVITY
+Table integrations {
+  id uuid [pk, default: `uuid_generate_v4()`]
+  name text [not null, unique]
+  description text
+  category text [not null, note: "e.g., CRM, Data Enrichment, AI"]
+  logo_url text
+  auth_type text [not null, note: "e.g., api_key, oauth2"]
+  credential_schema jsonb
+  is_public boolean [not null, default: false]
+  created_at timestamptz [not null, default: `now()`]
+}
+
+Table user_connections {
+  id uuid [pk, default: `uuid_generate_v4()`]
+  organization_id uuid [not null, ref: > organizations.id]
+  integration_id uuid [not null, ref: > integrations.id]
+  display_name text [not null, note: "User-given name, e.g., My Production Google Sheet"]
+  credential_reference text [not null, unique, note: "Reference to secret manager"]
+  status text [not null, default: 'active']
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  Indexes {
+    organization_id [name: "idx_user_connections_organization_id"]
+  }
+}
+
+Table tables {
+  id uuid [pk, default: `uuid_generate_v4()`]
+  workspace_id uuid [not null, ref: > workspaces.id]
+  name text [not null]
+  description text
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  Indexes {
+    workspace_id [name: "idx_tables_workspace_id"]
+  }
+}
+
+Table table_columns {
+  id uuid [pk, default: `uuid_generate_v4()`]
+  table_id uuid [not null, ref: > tables.id]
+  name text [not null]
+  type column_data_type [not null]
+  order int [not null]
+  config jsonb
+  created_at timestamptz [not null, default: `now()`]
+
+  Indexes {
+    table_id [name: "idx_table_columns_table_id"]
+  }
+}
+
+Table table_rows {
+  id uuid [pk, default: `uuid_generate_v4()`]
+  table_id uuid [not null, ref: > tables.id]
+  order bigint
+  data jsonb [not null, default: `'{}'::jsonb`]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  Indexes {
+    table_id [name: "idx_table_rows_table_id"]
+    data [type: gin, name: "idx_table_rows_data_gin"]
+  }
+}
+
+Table workflows {
+  id uuid [pk, default: `gen_random_uuid()`]
+  user_id uuid // ON DELETE CASCADE via Ref below
+  name varchar(255) [not null]
+  description text
+  category varchar(100) [note: "e.g. lead_enrichment, company_research, contact_discovery"]
+
+  // Workflow configuration (complete YAML config)
+  config jsonb [not null]
+
+  // Execution settings
+  global_confidence_threshold decimal(3,2) [default: 0.70, note: "CHECK 0.00 <= value <= 1.00"]
+  fallback_strategy varchar(50) [default: 'next_provider', note: 'Enum: FallbackStrategy']
+  max_execution_time_seconds integer [default: 300]
+  max_parallel_executions integer [default: 1]
+
+  // Workflow metadata
+  tags text[] // For categorization and search
+  is_template boolean [default: false]
+  template_category varchar(100)
+
+  // Status and versioning
+  version integer [default: 1]
+  is_active boolean [default: true]
+  is_published boolean [default: false]
+
+  // Usage tracking
+  execution_count integer [default: 0]
+  success_count integer [default: 0]
+  average_execution_time_ms integer [default: 0]
+
+  created_at timestamp [default: `now()`]
+  updated_at timestamp [default: `now()`]
+
+  Indexes {
+    user_id [name: "idx_workflows_user_id"]
+    category [name: "idx_workflows_category"]
+    is_template [name: "idx_workflows_is_template"]
+    (tags) [type: gin, name: "idx_workflows_tags"]
+    (config) [type: gin, name: "idx_workflows_config"]
+  }
+}
+
+// Foreign key with ON DELETE CASCADE
+Ref: users.id < workflows.user_id [delete: cascade]
+
+Table workflow_versions {
+  id uuid [pk, default: `uuid_generate_v4()`]
+  workflow_id uuid [not null, ref: > workflows.id]
+  version_number int [not null]
+  definition jsonb [not null, note: "Entire workflow graph"]
+  created_by_user_id uuid [ref: > users.id]
+  created_at timestamptz [not null, default: `now()`]
+
+  Indexes {
+    (workflow_id, version_number) [unique]
+  }
+}
+
+Table workflow_executions {
+  id uuid [pk, default: `uuid_generate_v4()`]
+  workflow_id uuid // ON DELETE CASCADE via Ref below
+  user_id uuid
+
+  // Temporal workflow identifiers
+  temporal_workflow_id varchar(255) [not null]
+  temporal_run_id varchar(255) [not null]
+
+  // Execution status and timing
+  status varchar(50) [not null, default: 'pending', note: 'Enum: ExecutionStatus']
+  started_at timestamp [default: `now()`]
+  completed_at timestamp
+  execution_time_ms integer
+
+  // Input and output data
+  input_data jsonb [not null]
+  output_data jsonb
+
+  // Execution results and metrics
+  steps_completed integer [default: 0]
+  steps_total integer [default: 0]
+  overall_confidence decimal(5,4)
+  confidence_breakdown jsonb
+
+  // Error handling
+  error_message text
+  error_code varchar(100)
+  error_step varchar(255)
+  retry_count integer [default: 0]
+
+  // Resource usage tracking
+  api_calls_made integer [default: 0]
+  total_cost decimal(10,4) [default: 0.0000]
+  provider_usage jsonb
+
+  // Execution metadata
+  execution_context jsonb
+  triggered_by varchar(100) [default: 'manual', note: 'Enum: ExecutionTrigger']
+
+  // Constraints
+  Indexes {
+    (temporal_workflow_id, temporal_run_id) [unique, name: "uq_workflow_executions_temporal_ids"]
+
+    workflow_id [name: "idx_workflow_executions_workflow_id"]
+    user_id [name: "idx_workflow_executions_user_id"]
+    status [name: "idx_workflow_executions_status"]
+    started_at [name: "idx_workflow_executions_started_at"]
+    overall_confidence [name: "idx_workflow_executions_confidence"]
+  }
+}
+
+// Foreign keys
+Ref: workflows.id < workflow_executions.workflow_id [delete: cascade]
+Ref: users.id < workflow_executions.user_id
+
+Table step_executions {
+  id uuid [pk, default: `gen_random_uuid()`]
+  workflow_execution_id uuid // ON DELETE CASCADE via Ref below
+
+  // Step identification
+  step_name varchar(255) [not null]
+  step_type varchar(50) [not null, note: "Enum: StepType"]
+  step_order integer [not null]
+
+  // Provider and endpoint used
+  provider_used uuid // -> service_providers.id
+  endpoint_used uuid // -> api_endpoints.id
+  provider_name varchar(100) // denormalized
+
+  // Execution status and timing
+  status varchar(50) [not null, default: 'pending', note: "Enum: StepStatus"]
+  started_at timestamp [default: `now()`]
+  completed_at timestamp
+  execution_time_ms integer
+
+  // Data processing
+  input_data jsonb [not null]
+  raw_response jsonb
+  transformed_output jsonb
+
+  // Confidence and quality metrics
+  confidence_score decimal(5,4) [note: "CHECK: NULL or 0.0000..1.0000"]
+  confidence_breakdown jsonb
+  data_quality_score decimal(5,4)
+  completeness_score decimal(5,4)
+
+  // Execution details
+  retry_count integer [default: 0]
+  fallback_triggered boolean [default: false]
+  fallback_reason text
+  cache_hit boolean [default: false]
+
+  // Error handling
+  error_message text
+  error_code varchar(100)
+  error_type varchar(100) [note: "Enum: ErrorType"]
+
+  // Performance metrics
+  http_status_code integer
+  response_size_bytes integer
+  request_cost decimal(8,4)
+
+  // Additional metadata
+  metadata jsonb
+
+  Indexes {
+    workflow_execution_id [name: "idx_step_executions_workflow_execution"]
+    (workflow_execution_id, step_order) [name: "idx_step_executions_step_order"]
+    provider_used [name: "idx_step_executions_provider"]
+    status [name: "idx_step_executions_status"]
+    confidence_score [name: "idx_step_executions_confidence"]
+    started_at [name: "idx_step_executions_started_at"]
+  }
+}
+
+// Foreign keys
+Ref: workflow_executions.id < step_executions.workflow_execution_id [delete: cascade]
+Ref: service_providers.id < step_executions.provider_used
+Ref: api_endpoints.id < step_executions.endpoint_used
+
+Table service_providers {
+  id uuid [pk, default: `gen_random_uuid()`]
+
+  // Identification
+  name varchar(100) [unique, not null, note: "Unique identifier (e.g., apollo, clearbit)"]
+  display_name varchar(255) [not null]
+  description text
+  category varchar(100) [note: "Enum: ProviderCategory"]
+
+  // API configuration
+  base_url varchar(500) [not null]
+  auth_type varchar(50) [not null, note: "Enum: AuthType"]
+  auth_config jsonb
+
+  // Rate limits
+  rate_limit_per_minute integer [default: 60]
+  rate_limit_per_hour integer [default: 1000]
+  rate_limit_per_day integer [default: 10000]
+
+  // Timeouts and retries
+  timeout_seconds integer [default: 30]
+  retry_config jsonb [default: '{"max_retries": 3, "backoff_multiplier": 2, "initial_delay_ms": 1000}']
+
+  // Endpoints and docs
+  health_check_endpoint varchar(255)
+  documentation_url varchar(500)
+  api_version varchar(50)
+
+  // Performance metrics
+  reliability_score decimal(3,2) [default: 0.90]
+  average_response_time_ms integer [default: 2000]
+  confidence_threshold decimal(3,2) [default: 0.70]
+  cost_per_request decimal(8,4)
+
+  // Flags
+  is_system_provider boolean [default: false, note: "Clay-managed credentials"]
+  is_active boolean [default: true]
+
+  // Misc
+  metadata jsonb
+  created_at timestamp [default: `now()`]
+  updated_at timestamp [default: `now()`]
+
+  Indexes {
+    category [name: "idx_service_providers_category"]
+    name [name: "idx_service_providers_name"]
+    is_active [name: "idx_service_providers_is_active"]
+  }
+}
+
+Table api_endpoints {
+  id uuid [pk, default: `gen_random_uuid()`]
+  service_provider_id uuid // ON DELETE CASCADE via Ref below
+
+  // Identification
+  name varchar(255) [not null, note: "Internal name (e.g., find_person, enrich_company)"]
+  display_name varchar(255) [not null]
+  description text
+  method varchar(10) [not null, note: "Enum: HttpMethod"]
+  path varchar(500) [not null]
+  category varchar(100) [note: "Enum: EndpointCategory"]
+
+  // Request/Response Schemas (JSON Schema format)
+  request_schema jsonb [not null]
+  response_schema jsonb [not null]
+
+  // Example data
+  example_request jsonb
+  example_response jsonb
+
+  // Endpoint-specific configuration
+  requires_pagination boolean [default: false]
+  pagination_config jsonb
+  supports_batch boolean [default: false]
+  batch_size_limit integer
+
+  // Performance and reliability
+  average_response_time_ms integer [default: 2000]
+  success_rate decimal(5,4) [default: 0.9500]
+  confidence_calculation jsonb
+
+  // Endpoint status
+  is_active boolean [default: true]
+  is_deprecated boolean [default: false]
+  deprecation_date date
+  replacement_endpoint_id uuid // self-reference to api_endpoints.id
+
+  created_at timestamp [default: `now()`]
+  updated_at timestamp [default: `now()`]
+
+  Indexes {
+    (service_provider_id, name) [unique, name: "uq_api_endpoints_provider_name"]
+    service_provider_id [name: "idx_api_endpoints_provider"]
+    category [name: "idx_api_endpoints_category"]
+    is_active [name: "idx_api_endpoints_active"]
+  }
+}
+
+// Foreign keys
+Ref: service_providers.id < api_endpoints.service_provider_id [delete: cascade]
+Ref: api_endpoints.id < api_endpoints.replacement_endpoint_id
+
+
+Table field_mappings {
+  id uuid [pk, default: `gen_random_uuid()`]
+  api_endpoint_id uuid // ON DELETE CASCADE via Ref below
+
+  // Mapping basics
+  mapping_name varchar(255) [not null, note: "Logical grouping of mappings"]
+  source_field varchar(500) [not null, note: "JSONPath expression"]
+  target_field varchar(255) [not null, note: "Target field name in our system"]
+  field_type varchar(50) [not null, note: "Enum: FieldType"]
+
+  // Transformation configuration
+  transformation_rule text // JavaScript or JSONata expression
+  default_value text // Default if field is missing
+  validation_regex varchar(500)
+  format_rule varchar(255) [note: "Enum: FormatRule"]
+
+  // Field importance and confidence
+  is_required boolean [default: false]
+  is_primary_identifier boolean [default: false]
+  confidence_weight decimal(3,2) [default: 1.00, note: "Contribution to overall confidence"]
+  quality_indicators jsonb
+
+  // Metadata
+  description text
+  example_value text
+  field_priority integer [default: 0]
+
+  created_at timestamp [default: `now()`]
+  updated_at timestamp [default: `now()`]
+
+  Indexes {
+    (api_endpoint_id, mapping_name, target_field) [unique, name: "uq_field_mappings_endpoint_name_target"]
+    api_endpoint_id [name: "idx_field_mappings_endpoint"]
+    target_field [name: "idx_field_mappings_target_field"]
+    is_required [name: "idx_field_mappings_required"]
+  }
+}
+
+// Foreign key
+Ref: api_endpoints.id < field_mappings.api_endpoint_id [delete: cascade]
+
+
+Table workflow_run_step_logs {
+  id bigserial [pk]
+  workflow_run_id uuid [not null, ref: > workflow_executions.id]
+  step_name text [not null]
+  status workflow_run_status [not null]
+  log_data jsonb
+  started_at timestamptz
+  finished_at timestamptz
+
+  Indexes {
+    workflow_run_id [name: "idx_workflow_run_step_logs_run_id"]
+  }
+}
+
+// =======================
+// Enums
+// =======================
+Enum system_event_status {
+  pending
+  processing
+  completed
+  failed
+}
+
+Enum enrichment_status {
+  pending
+  enriched
+  failed
+  skipped
+}
+
+Enum credit_transaction_type {
+  purchase
+  usage
+  refund
+  bonus
+  expiry
+}
+
+Enum campaign_status {
+  draft
+  active
+  paused
+  completed
+  archived
+}
+
+Enum webhook_delivery_status {
+  pending
+  delivered
+  failed
+  retrying
+}
+
+Enum data_export_status {
+  pending
+  processing
+  completed
+  failed
+}
+
+Enum lead_status {
+  new
+  contacted
+  qualified
+  converted
+  lost
+}
+
+Enum ai_model_provider {
+  openai
+  anthropic
+  google
+  azure
+  huggingface
+  custom
+}
+
+Enum formula_type {
+  ai_prompt
+  api_call
+  text_formatter
+  normalizer
+  enricher
+  validator
+  calculator
+  conditional
+}
+
+Enum execution_trigger {
+  on_create
+  on_update
+  on_value_change
+  manual
+  scheduled
+}
+
+Enum prompt_template_category {
+  lead_qualification
+  data_extraction
+  content_generation
+  sentiment_analysis
+  classification
+  summarization
+  translation
+  custom
+}
+
+// =======================
+// Tables
+// =======================
+
+// Pillar 1: AUDIT LOGS
+Table audit_logs {
+  id bigserial [pk]
+  timestamp timestamptz [not null, default: `now()`]
+  organization_id uuid [ref: > organizations.id]
+  actor_id uuid [ref: > users.id]
+  action text [not null, note: "e.g., user.login.success, api_key.created"]
+  target_id text
+  target_type text
+  status text [not null, note: "success or failure"]
+  ip_address inet
+  metadata jsonb
+
+  Indexes {
+    (organization_id, actor_id, action, timestamp) [name: "idx_audit_logs_org_actor_action_ts"]
+    (target_type, target_id) [name: "idx_audit_logs_target"]
+  }
+}
+
+// Pillar 2: API KEYS
+Table api_keys {
+  id uuid [pk, default: `uuid_generate_v4()`]
+  organization_id uuid [not null, ref: > organizations.id]
+  user_id uuid [not null, ref: > users.id]
+  name text [not null]
+  key_prefix text [not null, unique, note: "Non-secret UI identifier (e.g., sk_live_...)"]
+  hashed_key text [not null, unique, note: "One-way hash of API key"]
+  scopes text[] [not null, note: "Array of permissions (e.g., workflows:read)"]
+  expires_at timestamptz
+  last_used_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  deleted_at timestamptz
+
+  Indexes {
+    organization_id [name: "idx_api_keys_organization_id"]
+  }
+}
+
+// Pillar 3: SYSTEM EVENTS
+Table system_events {
+  id uuid [pk, default: `uuid_generate_v4()`]
+  event_name text [not null, note: "e.g., user.created, invoice.paid"]
+  payload jsonb [not null]
+  status system_event_status [not null, default: 'pending']
+  processing_attempts int [not null, default: 0]
+  last_attempt_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  Indexes {
+    (status, created_at) [name: "idx_system_events_polling", note: "Partial index for pending/failed events"]
+  }
+}
+
+Table data_sources {
+  id uuid [pk, default: `uuid_generate_v4()`]
+  name text [not null, note: "Apollo, ZoomInfo, LinkedIn, etc."]
+  type text [not null, note: "enrichment, prospecting, verification"]
+  provider_config jsonb [not null]
+  rate_limits jsonb
+  cost_per_operation numeric(10,4)
+  is_active boolean [not null, default: true]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  Indexes {
+    name [unique, name: "idx_data_sources_name"]
+    type [name: "idx_data_sources_type"]
+  }
+}
+
+Table data_source_operations {
+  id uuid [pk, default: `uuid_generate_v4()`]
+  data_source_id uuid [not null, ref: > data_sources.id]
+  operation_name text [not null, note: "enrich_person, find_email, etc."]
+  input_schema jsonb [not null]
+  output_schema jsonb [not null]
+  cost_per_call numeric(10,4)
+  created_at timestamptz [not null, default: `now()`]
+
+  Indexes {
+    data_source_id [name: "idx_data_source_operations_source_id"]
+    operation_name [name: "idx_data_source_operations_name"]
+  }
+}
+
+Table contacts {
+  id uuid [pk, default: `uuid_generate_v4()`]
+  workspace_id uuid [not null, ref: > workspaces.id]
+  external_id text [note: "ID from source system"]
+  first_name text
+  last_name text
+  full_name text
+  email text
+  phone text
+  company_name text
+  job_title text
+  linkedin_url text
+  twitter_url text
+  github_url text
+  enrichment_status enrichment_status [not null, default: 'pending']
+  confidence_score decimal(3,2)
+  last_enriched_at timestamptz
+  lead_status lead_status [default: 'new']
+  lead_score int [default: 0]
+  tags text[]
+  custom_fields jsonb [default: `'{}'::jsonb`]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  Indexes {
+    workspace_id [name: "idx_contacts_workspace_id"]
+    email [name: "idx_contacts_email"]
+    enrichment_status [name: "idx_contacts_enrichment_status"]
+    lead_status [name: "idx_contacts_lead_status"]
+    (workspace_id, email) [unique, name: "idx_contacts_unique_email_per_workspace"]
+  }
+}
+
+Table companies {
+  id uuid [pk, default: `uuid_generate_v4()`]
+  workspace_id uuid [not null, ref: > workspaces.id]
+  name text [not null]
+  domain text
+  website text
+  industry text
+  size_range text [note: "1-10, 11-50, 51-200, etc."]
+  linkedin_url text
+  twitter_url text
+  founded_year int
+  headquarters jsonb [note: "address, city, country, etc."]
+  annual_revenue numeric(15,2)
+  employee_count int
+  technologies text[] [note: "tech stack used"]
+  enrichment_status enrichment_status [not null, default: 'pending']
+  last_enriched_at timestamptz
+  custom_fields jsonb [default: `'{}'::jsonb`]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  Indexes {
+    workspace_id [name: "idx_companies_workspace_id"]
+    domain [name: "idx_companies_domain"]
+    (workspace_id, domain) [unique, name: "idx_companies_unique_domain_per_workspace"]
+    industry [name: "idx_companies_industry"]
+  }
+}
+
+Table enrichment_requests {
+  id uuid [pk, default: `uuid_generate_v4()`]
+  workspace_id uuid [not null, ref: > workspaces.id]
+  workflow_run_id uuid [ref: > workflow_executions.id]
+  data_source_id uuid [not null, ref: > data_sources.id]
+  operation_type text [not null]
+  input_data jsonb [not null]
+  output_data jsonb
+  status enrichment_status [not null, default: 'pending']
+  cost numeric(10,4)
+  credits_used int [default: 0]
+  error_message text
+  processing_time_ms int
+  retry_count int [default: 0]
+  created_at timestamptz [not null, default: `now()`]
+  completed_at timestamptz
+
+  Indexes {
+    workspace_id [name: "idx_enrichment_requests_workspace_id"]
+    workflow_run_id [name: "idx_enrichment_requests_workflow_run_id"]
+    status [name: "idx_enrichment_requests_status"]
+    (workspace_id, status, created_at) [name: "idx_enrichment_requests_workspace_status_created"]
+  }
+}
+
+Table enrichment_results {
+  id uuid [pk]
+  enrichment_request_id uuid [ref: > enrichment_requests.id]
+  contact_id uuid [ref: > contacts.id]
+  field_name text [not null]
+  old_value text
+  new_value text
+  confidence_score decimal(3,2)
+  data_source text
+  created_at timestamptz [default: `now()`]
+}
+
+Table credit_packages {
+  id uuid [pk]
+  name text [not null]
+  credits_included bigint [not null]
+  price_per_credit numeric(10,4)
+  is_active boolean [default: true]
+}
+
+Table organization_credits {
+  id uuid [pk]
+  organization_id uuid [ref: > organizations.id]
+  total_credits bigint [not null, default: 0]
+  used_credits bigint [not null, default: 0]
+  expires_at timestamptz
+  created_at timestamptz [default: `now()`]
+}
+
+Table credit_transactions {
+  id uuid [pk, default: `uuid_generate_v4()`]
+  organization_id uuid [not null, ref: > organizations.id]
+  type credit_transaction_type [not null]
+  credits int [not null]
+  description text
+  enrichment_request_id uuid [ref: > enrichment_requests.id]
+  invoice_id uuid [ref: > invoices.id]
+  created_by_user_id uuid [ref: > users.id]
+  created_at timestamptz [not null, default: `now()`]
+
+  Indexes {
+    organization_id [name: "idx_credit_transactions_organization_id"]
+    type [name: "idx_credit_transactions_type"]
+    (organization_id, created_at) [name: "idx_credit_transactions_org_created"]
+  }
+}
+
+Table data_validation_rules {
+  id uuid [pk]
+  workspace_id uuid [ref: > workspaces.id]
+  field_name text [not null]
+  rule_type text [not null] // "email_format", "phone_format", "required"
+  rule_config jsonb
+  is_active boolean [default: true]
+}
+
+Table data_quality_scores {
+  id uuid [pk]
+  contact_id uuid [ref: > contacts.id]
+  overall_score decimal(3,2)
+  email_score decimal(3,2)
+  phone_score decimal(3,2)
+  profile_completeness decimal(3,2)
+  last_calculated_at timestamptz [default: `now()`]
+}
+
+Table email_templates {
+  id uuid [pk]
+  workspace_id uuid [ref: > workspaces.id]
+  name text [not null]
+  subject text
+  body text
+  variables jsonb // merge fields
+  created_by_user_id uuid [ref: > users.id]
+  created_at timestamptz [default: `now()`]
+}
+
+Table campaigns {
+  id uuid [pk, default: `uuid_generate_v4()`]
+  workspace_id uuid [not null, ref: > workspaces.id]
+  name text [not null]
+  type text [not null, note: "email, linkedin, cold_call"]
+  status campaign_status [not null, default: 'draft']
+  template_id uuid [ref: > email_templates.id]
+  target_list_id uuid [ref: > tables.id]
+  scheduled_at timestamptz
+  started_at timestamptz
+  completed_at timestamptz
+  total_recipients int [default: 0]
+  sent_count int [default: 0]
+  opened_count int [default: 0]
+  clicked_count int [default: 0]
+  replied_count int [default: 0]
+  created_by_user_id uuid [not null, ref: > users.id]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  Indexes {
+    workspace_id [name: "idx_campaigns_workspace_id"]
+    status [name: "idx_campaigns_status"]
+    created_by_user_id [name: "idx_campaigns_created_by_user_id"]
+  }
+}
+
+Table webhooks {
+  id uuid [pk]
+  organization_id uuid [ref: > organizations.id]
+  url text [not null]
+  events text[] [not null] // ["enrichment.completed", "workflow.finished"]
+  secret text [not null]
+  is_active boolean [default: true]
+  created_at timestamptz [default: `now()`]
+}
+
+Table webhook_deliveries {
+  id uuid [pk, default: `uuid_generate_v4()`]
+  webhook_id uuid [not null, ref: > webhooks.id]
+  event_type text [not null]
+  payload jsonb [not null]
+  status webhook_delivery_status [not null, default: 'pending']
+  response_code int
+  response_body text
+  attempts int [not null, default: 1]
+  max_attempts int [not null, default: 3]
+  next_retry_at timestamptz
+  delivered_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+
+  Indexes {
+    webhook_id [name: "idx_webhook_deliveries_webhook_id"]
+    status [name: "idx_webhook_deliveries_status"]
+    (status, next_retry_at) [name: "idx_webhook_deliveries_retry_queue"]
+  }
+}
+
+// Additional important tables for data intelligence platform
+
+Table contact_interactions {
+  id uuid [pk, default: `uuid_generate_v4()`]
+  contact_id uuid [not null, ref: > contacts.id]
+  type text [not null, note: "email_sent, email_opened, email_clicked, phone_call, meeting"]
+  campaign_id uuid [ref: > campaigns.id]
+  details jsonb
+  occurred_at timestamptz [not null, default: `now()`]
+  created_at timestamptz [not null, default: `now()`]
+
+  Indexes {
+    contact_id [name: "idx_contact_interactions_contact_id"]
+    type [name: "idx_contact_interactions_type"]
+    occurred_at [name: "idx_contact_interactions_occurred_at"]
+  }
+}
+
+Table data_exports {
+  id uuid [pk, default: `uuid_generate_v4()`]
+  workspace_id uuid [not null, ref: > workspaces.id]
+  table_id uuid [ref: > tables.id]
+  name text [not null]
+  format text [not null, note: "csv, excel, json"]
+  filters jsonb [note: "export criteria"]
+  status data_export_status [not null, default: 'pending']
+  file_url text
+  file_size bigint
+  row_count int
+  created_by_user_id uuid [not null, ref: > users.id]
+  created_at timestamptz [not null, default: `now()`]
+  completed_at timestamptz
+
+  Indexes {
+    workspace_id [name: "idx_data_exports_workspace_id"]
+    status [name: "idx_data_exports_status"]
+    created_by_user_id [name: "idx_data_exports_created_by_user_id"]
+  }
+}
+
+Table lead_scoring_rules {
+  id uuid [pk, default: `uuid_generate_v4()`]
+  workspace_id uuid [not null, ref: > workspaces.id]
+  name text [not null]
+  field_name text [not null]
+  operator text [not null, note: "equals, contains, greater_than, etc."]
+  value text [not null]
+  score_points int [not null]
+  is_active boolean [not null, default: true]
+  created_at timestamptz [not null, default: `now()`]
+
+  Indexes {
+    workspace_id [name: "idx_lead_scoring_rules_workspace_id"]
+    is_active [name: "idx_lead_scoring_rules_active"]
+  }
+}
+
+Table contact_segments {
+  id uuid [pk, default: `uuid_generate_v4()`]
+  workspace_id uuid [not null, ref: > workspaces.id]
+  name text [not null]
+  description text
+  criteria jsonb [not null, note: "filter conditions"]
+  contact_count int [default: 0]
+  last_calculated_at timestamptz
+  is_dynamic boolean [not null, default: true]
+  created_by_user_id uuid [not null, ref: > users.id]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  Indexes {
+    workspace_id [name: "idx_contact_segments_workspace_id"]
+    created_by_user_id [name: "idx_contact_segments_created_by_user_id"]
+  }
+}
+
+Table contact_segment_memberships {
+  contact_id uuid [not null, ref: > contacts.id]
+  segment_id uuid [not null, ref: > contact_segments.id]
+  added_at timestamptz [not null, default: `now()`]
+
+  primary key (contact_id, segment_id)
+
+  Indexes {
+    segment_id [name: "idx_contact_segment_memberships_segment_id"]
+  }
+}
+
+Table workflow_templates {
+  id uuid [pk, default: `uuid_generate_v4()`]
+  name text [not null]
+  description text
+  category text [not null, note: "lead_generation, data_enrichment, outreach"]
+  definition jsonb [not null]
+  is_public boolean [not null, default: false]
+  usage_count int [default: 0]
+  created_by_user_id uuid [ref: > users.id]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  Indexes {
+    category [name: "idx_workflow_templates_category"]
+    is_public [name: "idx_workflow_templates_public"]
+    usage_count [name: "idx_workflow_templates_usage_count"]
+  }
+}
+
+Table rate_limits {
+  id uuid [pk, default: `uuid_generate_v4()`]
+  organization_id uuid [not null, ref: > organizations.id]
+  resource_type text [not null, note: "api_calls, enrichment_requests, email_sends"]
+  limit_per_period int [not null]
+  period_duration int [not null, note: "in seconds"]
+  current_usage int [default: 0]
+  period_start timestamptz [not null, default: `now()`]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  Indexes {
+    organization_id [name: "idx_rate_limits_organization_id"]
+    resource_type [name: "idx_rate_limits_resource_type"]
+    (organization_id, resource_type) [unique, name: "idx_rate_limits_unique_org_resource"]
+  }
+}
+
+// AI & Automation Tables
+Table ai_models {
+  id uuid [pk, default: `uuid_generate_v4()`]
+  name text [not null]
+  provider ai_model_provider [not null]
+  model_id text [not null, note: "gpt-4, claude-3, etc."]
+  description text
+  max_tokens int [default: 4096]
+  cost_per_token numeric(10,8)
+  supports_functions boolean [default: false]
+  supports_vision boolean [default: false]
+  context_window int [default: 4096]
+  is_active boolean [not null, default: true]
+  created_at timestamptz [not null, default: `now()`]
+
+  Indexes {
+    provider [name: "idx_ai_models_provider"]
+    is_active [name: "idx_ai_models_active"]
+  }
+}
+
+Table prompt_templates {
+  id uuid [pk, default: `uuid_generate_v4()`]
+  workspace_id uuid [ref: > workspaces.id]
+  name text [not null]
+  description text
+  category prompt_template_category [not null]
+  prompt_text text [not null]
+  variables jsonb [default: `'[]'::jsonb`, note: "Array of variable definitions with types and descriptions"]
+  ai_model_id uuid [ref: > ai_models.id]
+  temperature decimal(3,2) [default: 0.7]
+  max_tokens int [default: 1000]
+  system_message text
+  few_shot_examples jsonb [default: `'[]'::jsonb`]
+  output_schema jsonb [note: "Expected output format/schema"]
+  is_public boolean [default: false]
+  usage_count int [default: 0]
+  created_by_user_id uuid [not null, ref: > users.id]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  Indexes {
+    workspace_id [name: "idx_prompt_templates_workspace_id"]
+    category [name: "idx_prompt_templates_category"]
+    is_public [name: "idx_prompt_templates_public"]
+    created_by_user_id [name: "idx_prompt_templates_created_by_user_id"]
+  }
+}
+
+Table column_formulas {
+  id uuid [pk, default: `uuid_generate_v4()`]
+  table_column_id uuid [not null, ref: > table_columns.id]
+  name text [not null]
+  formula_type formula_type [not null]
+  execution_trigger execution_trigger [not null, default: 'on_value_change']
+  
+  // AI Prompt specific fields
+  prompt_template_id uuid [ref: > prompt_templates.id]
+  prompt_variables jsonb [note: "Variable mappings for prompt"]
+  
+  // API Call specific fields
+  api_endpoint text
+  http_method text [default: 'GET']
+  headers jsonb
+  request_body_template text
+  
+  // Text Processing fields
+  formatter_config jsonb [note: "Configuration for text formatters/normalizers"]
+  
+  // General execution fields
+  input_columns text[] [note: "Column names to use as input"]
+  output_column text [note: "Target column for result"]
+  fallback_value text
+  error_handling text [default: 'skip', note: "skip, retry, use_fallback"]
+  
+  // Execution metadata
+  is_active boolean [not null, default: true]
+  execution_order int [default: 0]
+  cache_results boolean [default: true]
+  cache_duration_seconds int [default: 3600]
+  
+  created_by_user_id uuid [not null, ref: > users.id]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  Indexes {
+    table_column_id [name: "idx_column_formulas_table_column_id"]
+    formula_type [name: "idx_column_formulas_type"]
+    execution_trigger [name: "idx_column_formulas_trigger"]
+    is_active [name: "idx_column_formulas_active"]
+    execution_order [name: "idx_column_formulas_order"]
+  }
+}
+
+Table formula_executions {
+  id uuid [pk, default: `uuid_generate_v4()`]
+  column_formula_id uuid [not null, ref: > column_formulas.id]
+  table_row_id uuid [not null, ref: > table_rows.id]
+  input_data jsonb [not null]
+  output_data jsonb
+  status text [not null, default: 'pending', note: "pending, running, completed, failed"]
+  error_message text
+  execution_time_ms int
+  tokens_used int [note: "For AI model calls"]
+  cost numeric(10,6) [note: "Execution cost"]
+  cache_hit boolean [default: false]
+  retry_count int [default: 0]
+  created_at timestamptz [not null, default: `now()`]
+  completed_at timestamptz
+
+  Indexes {
+    column_formula_id [name: "idx_formula_executions_formula_id"]
+    table_row_id [name: "idx_formula_executions_row_id"]
+    status [name: "idx_formula_executions_status"]
+    (column_formula_id, table_row_id) [unique, name: "idx_formula_executions_unique_formula_row"]
+    created_at [name: "idx_formula_executions_created_at"]
+  }
+}
+
+Table vector_embeddings {
+  id uuid [pk, default: `uuid_generate_v4()`]
+  workspace_id uuid [not null, ref: > workspaces.id]
+  source_type text [not null, note: "contact, company, table_row"]
+  source_id uuid [not null]
+  field_name text [not null, note: "Which field was embedded"]
+  content text [not null]
+  embedding vector(1536) [note: "Vector embedding - adjust dimensions as needed"]
+  model_used text [not null, note: "text-embedding-ada-002, etc."]
+  token_count int
+  created_at timestamptz [not null, default: `now()`]
+
+  Indexes {
+    workspace_id [name: "idx_vector_embeddings_workspace_id"]
+    (source_type, source_id) [name: "idx_vector_embeddings_source"]
+    model_used [name: "idx_vector_embeddings_model"]
+    embedding [type: "ivfflat", name: "idx_vector_embeddings_embedding"]
+  }
+}
+
+Table text_formatters {
+  id uuid [pk, default: `uuid_generate_v4()`]
+  workspace_id uuid [ref: > workspaces.id]
+  name text [not null]
+  formatter_type text [not null, note: "normalize_phone, clean_email, extract_domain, title_case, etc."]
+  config jsonb [note: "Formatter-specific configuration"]
+  regex_pattern text
+  replacement_pattern text
+  is_public boolean [default: false]
+  created_by_user_id uuid [ref: > users.id]
+  created_at timestamptz [not null, default: `now()`]
+
+  Indexes {
+    workspace_id [name: "idx_text_formatters_workspace_id"]
+    formatter_type [name: "idx_text_formatters_type"]
+    is_public [name: "idx_text_formatters_public"]
+  }
+}
+
+Table api_connectors {
+  id uuid [pk, default: `uuid_generate_v4()`]
+  workspace_id uuid [not null, ref: > workspaces.id]
+  name text [not null]
+  base_url text [not null]
+  auth_type text [not null, note: "api_key, bearer, oauth2, basic"]
+  auth_config jsonb [not null]
+  default_headers jsonb
+  rate_limit_per_minute int [default: 60]
+  timeout_seconds int [default: 30]
+  retry_config jsonb
+  is_active boolean [not null, default: true]
+  created_by_user_id uuid [not null, ref: > users.id]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  Indexes {
+    workspace_id [name: "idx_api_connectors_workspace_id"]
+    is_active [name: "idx_api_connectors_active"]
+  }
+}
+
+Table api_call_logs {
+  id uuid [pk, default: `uuid_generate_v4()`]
+  api_connector_id uuid [ref: > api_connectors.id]
+  column_formula_id uuid [ref: > column_formulas.id]
+  endpoint text [not null]
+  method text [not null]
+  request_headers jsonb
+  request_body text
+  response_status int
+  response_headers jsonb
+  response_body text
+  response_time_ms int
+  error_message text
+  created_at timestamptz [not null, default: `now()`]
+
+  Indexes {
+    api_connector_id [name: "idx_api_call_logs_connector_id"]
+    column_formula_id [name: "idx_api_call_logs_formula_id"]
+    response_status [name: "idx_api_call_logs_status"]
+    created_at [name: "idx_api_call_logs_created_at"]
+  }
+}
+
+Table conditional_logic {
+  id uuid [pk, default: `uuid_generate_v4()`]
+  column_formula_id uuid [not null, ref: > column_formulas.id]
+  condition_order int [not null]
+  condition_expression text [not null, note: "JSON logic or simple expressions"]
+  action_type text [not null, note: "set_value, run_formula, skip"]
+  action_config jsonb [not null]
+  created_at timestamptz [not null, default: `now()`]
+
+  Indexes {
+    column_formula_id [name: "idx_conditional_logic_formula_id"]
+    condition_order [name: "idx_conditional_logic_order"]
+  }
+}
+
+Table formula_dependencies {
+  id uuid [pk, default: `uuid_generate_v4()`]
+  parent_formula_id uuid [not null, ref: > column_formulas.id]
+  dependent_formula_id uuid [not null, ref: > column_formulas.id]
+  dependency_type text [not null, note: "input_column, trigger_after"]
+  created_at timestamptz [not null, default: `now()`]
+
+  Indexes {
+    parent_formula_id [name: "idx_formula_dependencies_parent"]
+    dependent_formula_id [name: "idx_formula_dependencies_dependent"]
+  }
+}
